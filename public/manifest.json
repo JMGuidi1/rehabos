@@ -1,0 +1,13 @@
+{
+  "name": "RehabOS",
+  "short_name": "RehabOS",
+  "description": "AI-powered physical therapy programs and patient progress tracking.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F6F2",
+  "theme_color": "#5C7A6B",
+  "orientation": "portrait-primary",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
