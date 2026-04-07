@@ -15,6 +15,40 @@ function genCode(len = 6) {
   return Math.random().toString(36).slice(2, 2 + len).toUpperCase();
 }
 
+// ── Admin credentials (hardcoded, never stored in LS) ──────────────────────
+const ADMIN = { email: "admin@rehabos.com", password: "RehabOS2026!", role: "admin", id: "admin", name: "Admin" };
+
+// ── Auto-computed patient stats ────────────────────────────────────────────
+function calcStreak(checkins) {
+  if (!checkins?.length) return 0;
+  const dates = new Set(checkins.map((c) => c.date));
+  let streak = 0;
+  const d = new Date();
+  if (!dates.has(d.toISOString().split("T")[0])) d.setDate(d.getDate() - 1);
+  while (dates.has(d.toISOString().split("T")[0])) {
+    streak++;
+    d.setDate(d.getDate() - 1);
+  }
+  return streak;
+}
+
+function calcTrend(checkins) {
+  if (!checkins?.length || checkins.length < 3) return null;
+  const sorted = [...checkins].sort((a, b) => a.date.localeCompare(b.date));
+  const half = Math.max(1, Math.floor(sorted.length / 2));
+  const early = sorted.slice(0, half).reduce((s, c) => s + c.painLevel, 0) / half;
+  const recent = sorted.slice(-half).reduce((s, c) => s + c.painLevel, 0) / half;
+  if (early === 0) return null;
+  return Math.round(((early - recent) / early) * 100); // positive = improving
+}
+
+function calcCompliance(checkins, weeks, frequency) {
+  if (!checkins?.length || !weeks) return null;
+  const freq = frequency === "Daily" ? 7 : frequency === "3x/week" ? 3 : frequency === "2x/week" ? 2 : 5;
+  const expected = Math.max(1, weeks * freq);
+  return Math.min(100, Math.round((checkins.length / expected) * 100));
+}
+
 const COLORS = {
   bg: "#F7F6F2",
   surface: "#FFFFFF",
@@ -437,7 +471,8 @@ function EmptyState({ icon, text }) {
 }
 
 // ── Auth Screen ─────────────────────────────────────────────────────────────
-function AuthScreen({ role, onAuth, onBack }) {
+function AuthScreen({ onAuth, onBack }) {
+  const [role, setRole] = useState("pt");
   const isPT = role === "pt";
   const [tab, setTab] = useState("login");
   const [firstName, setFirstName] = useState("");
@@ -455,8 +490,15 @@ function AuthScreen({ role, onAuth, onBack }) {
     const normalEmail = email.trim().toLowerCase();
 
     if (tab === "login") {
+      // Admin shortcut
+      if (normalEmail === ADMIN.email && password === ADMIN.password) {
+        LS.saveSession(ADMIN);
+        onAuth(ADMIN);
+        setLoading(false);
+        return;
+      }
       const user = users.find((u) => u.email === normalEmail && u.role === role);
-      if (!user) { setError("No account found with that email."); setLoading(false); return; }
+      if (!user) { setError("No account found with that email for this role."); setLoading(false); return; }
       if (user.password !== password) { setError("Incorrect password."); setLoading(false); return; }
       LS.saveSession(user);
       onAuth(user);
@@ -510,21 +552,35 @@ function AuthScreen({ role, onAuth, onBack }) {
   });
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
-      <div className="fade-up" style={{ width: "100%", maxWidth: 400 }}>
-        <button onClick={onBack} style={{ background: "none", border: "none", color: COLORS.textMid, fontSize: 14, cursor: "pointer", marginBottom: 24 }}>
-          ← Back
+    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: COLORS.bg }}>
+      <div className="fade-up" style={{ width: "100%", maxWidth: 440 }}>
+        <button onClick={onBack} style={{ background: "none", border: "none", color: COLORS.textMid, fontSize: 14, cursor: "pointer", marginBottom: 24, display: "flex", alignItems: "center", gap: 6 }}>
+          ← Back to home
         </button>
-        <div style={{ textAlign: "center", marginBottom: 28 }}>
-          <div style={{ width: 48, height: 48, borderRadius: 14, background: COLORS.sage, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 24, color: "white", margin: "0 auto 12px" }}>
-            {isPT ? "🩺" : "🏃"}
-          </div>
-          <h2 style={{ fontFamily: "Lora, serif", fontSize: 24, fontWeight: 600 }}>
-            {isPT ? "PT Portal" : "Patient Portal"}
-          </h2>
+
+        <div style={{ textAlign: "center", marginBottom: 24 }}>
+          <div style={{ fontFamily: "Lora, serif", fontSize: 26, fontWeight: 600, marginBottom: 4 }}>Welcome to RehabOS</div>
+          <div style={{ fontSize: 13, color: COLORS.textMuted }}>Sign in or create an account to continue</div>
         </div>
 
-        <div style={{ background: COLORS.surfaceAlt, borderRadius: 10, padding: 4, display: "flex", marginBottom: 24 }}>
+        {/* Role selector */}
+        <div style={{ display: "flex", gap: 10, marginBottom: 20 }}>
+          {[
+            { r: "pt", icon: "🩺", label: "Physical Therapist", sub: "Manage patients & programs" },
+            { r: "patient", icon: "🏃", label: "Patient", sub: "Access my recovery plan" },
+          ].map(({ r, icon, label, sub }) => (
+            <button key={r} onClick={() => { setRole(r); setError(""); }}
+              style={{ flex: 1, padding: "14px 10px", borderRadius: 14, cursor: "pointer", textAlign: "center", transition: "all 0.15s",
+                background: role === r ? COLORS.sageLight : COLORS.surface,
+                border: `2px solid ${role === r ? COLORS.sage : COLORS.border}` }}>
+              <div style={{ fontSize: 26, marginBottom: 4 }}>{icon}</div>
+              <div style={{ fontWeight: 600, fontSize: 13, color: role === r ? COLORS.sageDark : COLORS.text }}>{label}</div>
+              <div style={{ fontSize: 11, color: COLORS.textMuted, marginTop: 2 }}>{sub}</div>
+            </button>
+          ))}
+        </div>
+
+        <div style={{ background: COLORS.surfaceAlt, borderRadius: 10, padding: 4, display: "flex", marginBottom: 20 }}>
           <button style={tabStyle(tab === "login")} onClick={() => { setTab("login"); setError(""); }}>Log In</button>
           <button style={tabStyle(tab === "signup")} onClick={() => { setTab("signup"); setError(""); }}>Sign Up</button>
         </div>
@@ -1016,7 +1072,9 @@ export default function RehabOS() {
   const [patients, setPatients] = useState(() => LS.getPatients());
   const [mode, setMode] = useState(() => {
     const u = LS.getSession();
-    return u ? (u.role === "pt" ? "pt" : "patient") : "home";
+    if (!u) return "home";
+    if (u.role === "admin") return "admin";
+    return u.role === "pt" ? "pt" : "patient";
   });
 
   useEffect(() => { LS.savePatients(patients); }, [patients]);
@@ -1029,7 +1087,8 @@ export default function RehabOS() {
 
   function onAuth(user) {
     setCurrentUser(user);
-    setMode(user.role === "pt" ? "pt" : "patient");
+    if (user.role === "admin") setMode("admin");
+    else setMode(user.role === "pt" ? "pt" : "patient");
   }
 
   function logout() {
@@ -1043,8 +1102,13 @@ export default function RehabOS() {
       <style>{globalStyle}</style>
       <div style={{ minHeight: "100vh", background: COLORS.bg }}>
         {mode === "home" && <LandingPage setMode={setMode} />}
-        {mode === "auth-pt" && <AuthScreen role="pt" onAuth={onAuth} onBack={() => setMode("home")} />}
-        {mode === "auth-patient" && <AuthScreen role="patient" onAuth={onAuth} onBack={() => setMode("home")} />}
+        {mode === "auth" && <AuthScreen onAuth={onAuth} onBack={() => setMode("home")} />}
+        {/* legacy routes kept for session compatibility */}
+        {mode === "auth-pt" && <AuthScreen onAuth={onAuth} onBack={() => setMode("home")} />}
+        {mode === "auth-patient" && <AuthScreen onAuth={onAuth} onBack={() => setMode("home")} />}
+        {mode === "admin" && currentUser && (
+          <AdminView patients={patients} setPatients={setPatients} onLogout={logout} />
+        )}
         {mode === "pt" && currentUser && (
           <PTView
             patients={patients}
@@ -1063,6 +1127,183 @@ export default function RehabOS() {
         )}
       </div>
     </>
+  );
+}
+
+// ── Admin Dashboard ────────────────────────────────────────────────────────
+function AdminView({ patients, setPatients, onLogout }) {
+  const [view, setView] = useState("overview"); // overview | pt-detail
+  const [selectedPtId, setSelectedPtId] = useState(null);
+  const users = LS.getUsers();
+  const pts = users.filter((u) => u.role === "pt");
+  const totalCheckins = patients.reduce((s, p) => s + (p.checkins?.length || 0), 0);
+  const todayStr = today();
+  const activeToday = patients.filter((p) => p.checkins?.some((c) => c.date === todayStr)).length;
+
+  const statCard = (icon, label, value, sub, color = COLORS.text) => (
+    <div style={{ flex: 1, minWidth: 130, background: COLORS.surface, borderRadius: 14, padding: "18px 20px", border: `1px solid ${COLORS.border}` }}>
+      <div style={{ fontSize: 22, marginBottom: 6 }}>{icon}</div>
+      <div style={{ fontFamily: "Lora, serif", fontSize: 28, fontWeight: 700, color, lineHeight: 1 }}>{value}</div>
+      <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.textMid, marginTop: 4 }}>{label}</div>
+      {sub && <div style={{ fontSize: 11, color: COLORS.textMuted, marginTop: 2 }}>{sub}</div>}
+    </div>
+  );
+
+  if (view === "pt-detail") {
+    const pt = pts.find((p) => p.id === selectedPtId);
+    const ptPatients = patients.filter((p) => p.ptId === selectedPtId);
+    return (
+      <div style={{ maxWidth: 800, margin: "0 auto", padding: "32px 20px" }}>
+        <TopBar label={`Admin › ${pt?.name || "PT"}`} onBack={() => setView("overview")} userName="Admin" onLogout={onLogout} />
+        <div className="fade-up">
+          <div style={{ marginBottom: 20, display: "flex", alignItems: "center", gap: 12 }}>
+            <div style={{ width: 48, height: 48, borderRadius: "50%", background: COLORS.sageLight, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "Lora,serif", fontSize: 20, fontWeight: 700, color: COLORS.sage }}>
+              {pt?.name?.[0] || "?"}
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 18 }}>{pt?.name}</div>
+              <div style={{ fontSize: 13, color: COLORS.textMuted }}>{pt?.email}</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 10, marginBottom: 24, flexWrap: "wrap" }}>
+            {statCard("👥", "Patients", ptPatients.length, null, COLORS.sage)}
+            {statCard("📋", "Total Programs", ptPatients.length, null, COLORS.text)}
+            {statCard("✅", "Total Check-ins", ptPatients.reduce((s, p) => s + (p.checkins?.length || 0), 0), null, COLORS.text)}
+          </div>
+          {ptPatients.length === 0 ? (
+            <EmptyState icon="🩺" text="This PT has no patients yet." />
+          ) : (
+            <Section title="Patients">
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {ptPatients.map((p) => {
+                  const streak = calcStreak(p.checkins);
+                  const trend = calcTrend(p.checkins);
+                  return (
+                    <div key={p.id} style={{ background: COLORS.surfaceAlt, borderRadius: 12, padding: "14px 18px", border: `1px solid ${COLORS.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{p.name}</div>
+                        <div style={{ fontSize: 12, color: COLORS.textMuted }}>{p.condition} · Code: <span style={{ fontFamily: "monospace", fontWeight: 700 }}>{p.patientCode}</span></div>
+                      </div>
+                      <div style={{ display: "flex", gap: 12, fontSize: 12, color: COLORS.textMid }}>
+                        <span>📋 {p.checkins?.length || 0} sessions</span>
+                        {streak > 0 && <span>🔥 {streak}-day streak</span>}
+                        {trend !== null && <span style={{ color: trend > 0 ? COLORS.sage : COLORS.pain10 }}>{trend > 0 ? `↓ ${trend}%` : `↑ ${Math.abs(trend)}%`} pain</span>}
+                        <SmBtn onClick={() => { if (window.confirm(`Delete patient "${p.name}"?`)) setPatients((prev) => prev.filter((x) => x.id !== p.id)); }} style={{ color: COLORS.pain10, border: `1px solid ${COLORS.pain10}`, background: "none" }}>Delete</SmBtn>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Section>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ maxWidth: 860, margin: "0 auto", padding: "32px 20px" }}>
+      <TopBar label="Admin Dashboard" userName="Admin" onLogout={onLogout} />
+      <div className="fade-up">
+        {/* Platform stats */}
+        <div style={{ display: "flex", gap: 12, marginBottom: 28, flexWrap: "wrap" }}>
+          {statCard("🩺", "Physical Therapists", pts.length, "registered", COLORS.sage)}
+          {statCard("👥", "Total Patients", patients.length, "across all PTs", COLORS.sageDark)}
+          {statCard("✅", "Total Check-ins", totalCheckins, "all time", COLORS.text)}
+          {statCard("⚡", "Active Today", activeToday, "patients checked in", COLORS.pain0)}
+        </div>
+
+        {/* PTs table */}
+        <Section title={`Physical Therapists (${pts.length})`}>
+          {pts.length === 0 ? (
+            <div style={{ color: COLORS.textMuted, fontSize: 14, padding: "20px 0", textAlign: "center" }}>No PTs have signed up yet.</div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {pts.map((pt) => {
+                const ptPats = patients.filter((p) => p.ptId === pt.id);
+                const ptCheckins = ptPats.reduce((s, p) => s + (p.checkins?.length || 0), 0);
+                const lastActive = ptPats.flatMap((p) => p.checkins || []).sort((a, b) => b.date.localeCompare(a.date))[0]?.date;
+                return (
+                  <div key={pt.id} style={{ background: COLORS.surface, borderRadius: 14, border: `1px solid ${COLORS.border}`, padding: "16px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                      <div style={{ width: 42, height: 42, borderRadius: "50%", background: COLORS.sageLight, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "Lora,serif", fontSize: 17, fontWeight: 700, color: COLORS.sage, flexShrink: 0 }}>
+                        {pt.name?.[0] || "?"}
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 15 }}>{pt.name}</div>
+                        <div style={{ fontSize: 12, color: COLORS.textMuted }}>{pt.email}</div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+                      <div style={{ textAlign: "center" }}>
+                        <div style={{ fontFamily: "Lora,serif", fontWeight: 700, fontSize: 18, color: COLORS.sageDark }}>{ptPats.length}</div>
+                        <div style={{ fontSize: 11, color: COLORS.textMuted }}>patients</div>
+                      </div>
+                      <div style={{ textAlign: "center" }}>
+                        <div style={{ fontFamily: "Lora,serif", fontWeight: 700, fontSize: 18 }}>{ptCheckins}</div>
+                        <div style={{ fontSize: 11, color: COLORS.textMuted }}>check-ins</div>
+                      </div>
+                      <div style={{ textAlign: "center" }}>
+                        <div style={{ fontFamily: "Lora,serif", fontWeight: 700, fontSize: 14 }}>{lastActive ? formatDate(lastActive) : "—"}</div>
+                        <div style={{ fontSize: 11, color: COLORS.textMuted }}>last activity</div>
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <SmBtn variant="sage" onClick={() => { setSelectedPtId(pt.id); setView("pt-detail"); }}>View →</SmBtn>
+                        <SmBtn onClick={() => { if (window.confirm(`Remove PT "${pt.name}" and all their data?`)) { LS.saveUsers(LS.getUsers().filter((u) => u.id !== pt.id)); setPatients((prev) => prev.filter((p) => p.ptId !== pt.id)); window.location.reload(); } }} style={{ color: COLORS.pain10, border: `1px solid ${COLORS.pain10}`, background: "none" }}>Remove</SmBtn>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Section>
+
+        {/* All patients overview */}
+        <Section title={`All Patients (${patients.length})`}>
+          {patients.length === 0 ? (
+            <div style={{ color: COLORS.textMuted, fontSize: 14, padding: "20px 0", textAlign: "center" }}>No patient programs created yet.</div>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: `2px solid ${COLORS.border}` }}>
+                    {["Patient", "Condition", "PT", "Code", "Sessions", "Streak", "Trend"].map((h) => (
+                      <th key={h} style={{ padding: "8px 12px", textAlign: "left", color: COLORS.textMuted, fontWeight: 600, whiteSpace: "nowrap" }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {patients.map((p) => {
+                    const pt = pts.find((u) => u.id === p.ptId);
+                    const streak = calcStreak(p.checkins);
+                    const trend = calcTrend(p.checkins);
+                    return (
+                      <tr key={p.id} style={{ borderBottom: `1px solid ${COLORS.border}` }}>
+                        <td style={{ padding: "10px 12px", fontWeight: 600 }}>{p.name}</td>
+                        <td style={{ padding: "10px 12px", color: COLORS.textMid }}>{p.condition || "—"}</td>
+                        <td style={{ padding: "10px 12px", color: COLORS.textMid }}>{pt?.name || "—"}</td>
+                        <td style={{ padding: "10px 12px", fontFamily: "monospace", fontSize: 12, background: COLORS.surfaceAlt, borderRadius: 4 }}>{p.patientCode}</td>
+                        <td style={{ padding: "10px 12px", textAlign: "center" }}>{p.checkins?.length || 0}</td>
+                        <td style={{ padding: "10px 12px", textAlign: "center" }}>{streak > 0 ? `🔥 ${streak}` : "—"}</td>
+                        <td style={{ padding: "10px 12px", textAlign: "center", color: trend == null ? COLORS.textMuted : trend > 0 ? COLORS.sage : COLORS.pain10, fontWeight: trend != null ? 600 : 400 }}>
+                          {trend == null ? "—" : trend > 0 ? `↓ ${trend}%` : `↑ ${Math.abs(trend)}%`}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Section>
+
+        {/* Credentials reminder */}
+        <div style={{ marginTop: 24, background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 12, padding: "14px 18px", fontSize: 13, color: "#92400E" }}>
+          <strong>Admin credentials:</strong> {ADMIN.email} / {ADMIN.password} — Keep this private.
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1099,8 +1340,8 @@ function LandingPage({ setMode }) {
           <span style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: 18 }}>RehabOS</span>
         </div>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-          <button onClick={() => setMode("auth-pt")} style={{ background: "none", border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: "7px 16px", fontSize: 13, fontWeight: 600, color: COLORS.textMid, cursor: "pointer" }}>Log In</button>
-          <button onClick={() => setMode("auth-pt")} style={{ background: COLORS.sage, border: "none", borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 600, color: "white", cursor: "pointer" }}>Get Started Free</button>
+          <button onClick={() => setMode("auth")} style={{ background: "none", border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: "7px 16px", fontSize: 13, fontWeight: 600, color: COLORS.textMid, cursor: "pointer" }}>Log In</button>
+          <button onClick={() => setMode("auth")} style={{ background: COLORS.sage, border: "none", borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 600, color: "white", cursor: "pointer" }}>Get Started Free</button>
         </div>
       </nav>
 
@@ -1118,10 +1359,10 @@ function LandingPage({ setMode }) {
             RehabOS helps physical therapists build personalized home exercise programs in seconds using AI — and gives patients a simple daily check-in to stay on track between sessions.
           </p>
           <div style={{ display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
-            <button onClick={() => setMode("auth-pt")} style={{ background: COLORS.sage, color: "white", border: "none", borderRadius: 12, padding: "15px 32px", fontSize: 16, fontWeight: 600, cursor: "pointer", boxShadow: "0 4px 20px rgba(92,122,107,0.3)" }}>
+            <button onClick={() => setMode("auth")} style={{ background: COLORS.sage, color: "white", border: "none", borderRadius: 12, padding: "15px 32px", fontSize: 16, fontWeight: 600, cursor: "pointer", boxShadow: "0 4px 20px rgba(92,122,107,0.3)" }}>
               I'm a PT — Get Started Free
             </button>
-            <button onClick={() => setMode("auth-patient")} style={{ background: COLORS.surface, color: COLORS.text, border: `1.5px solid ${COLORS.border}`, borderRadius: 12, padding: "15px 32px", fontSize: 16, fontWeight: 600, cursor: "pointer" }}>
+            <button onClick={() => setMode("auth")} style={{ background: COLORS.surface, color: COLORS.text, border: `1.5px solid ${COLORS.border}`, borderRadius: 12, padding: "15px 32px", fontSize: 16, fontWeight: 600, cursor: "pointer" }}>
               I'm a Patient — Log In
             </button>
           </div>
@@ -1170,12 +1411,12 @@ function LandingPage({ setMode }) {
             {
               emoji: "🩺", label: "For Physical Therapists", bg: COLORS.sage, color: "white",
               points: ["Generate AI exercise programs in under 30 seconds", "Manage multiple patients from one dashboard", "Add multiple plans per patient as they progress", "Each patient gets a private unique code", "Real-time visibility into daily check-ins and pain trends"],
-              cta: "Start as a PT", mode: "auth-pt", btnBg: "white", btnColor: COLORS.sage,
+              cta: "Start as a PT", mode: "auth", btnBg: "white", btnColor: COLORS.sage,
             },
             {
               emoji: "🏃", label: "For Patients", bg: COLORS.sageLight, color: COLORS.sageDark,
               points: ["Access your personalized program anytime", "Log daily pain levels and completed exercises", "Get AI-generated recovery encouragement", "See your progress charted over time", "Stay connected to your PT between appointments"],
-              cta: "Access My Program", mode: "auth-patient", btnBg: COLORS.sage, btnColor: "white",
+              cta: "Access My Program", mode: "auth", btnBg: COLORS.sage, btnColor: "white",
             },
           ].map((card) => (
             <div key={card.label} style={{ background: card.bg, borderRadius: 20, padding: "36px 32px", color: card.color }}>
@@ -1193,6 +1434,40 @@ function LandingPage({ setMode }) {
               </button>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* ── Pricing ── */}
+      <section style={{ padding: "80px 32px", background: COLORS.bg }}>
+        <div style={{ maxWidth: 960, margin: "0 auto" }}>
+          <h2 style={{ fontFamily: "Lora, serif", fontSize: 32, fontWeight: 600, textAlign: "center", marginBottom: 12 }}>Simple, transparent pricing</h2>
+          <p style={{ textAlign: "center", color: COLORS.textMid, fontSize: 16, marginBottom: 52 }}>Start free. Scale as your practice grows.</p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 24, alignItems: "start" }}>
+            {[
+              { name: "Solo", price: "$29", period: "/mo", badge: null, color: COLORS.surface, border: COLORS.border, features: ["1 PT account", "Unlimited patients", "AI program generation", "Daily check-in tracking", "Pain trend charts", "Patient progress export"], cta: "Start Free Trial", popular: false },
+              { name: "Clinic", price: "$99", period: "/mo", badge: "Most Popular", color: COLORS.sageDark, border: COLORS.sageDark, features: ["Up to 5 PT accounts", "Everything in Solo", "Admin dashboard", "Cross-PT analytics", "Priority support", "Custom clinic branding"], cta: "Get Started", popular: true },
+              { name: "Enterprise", price: "Custom", period: "", badge: null, color: COLORS.surface, border: COLORS.border, features: ["Unlimited PT accounts", "Everything in Clinic", "SSO / SAML login", "EHR integration", "Dedicated onboarding", "SLA & compliance docs"], cta: "Contact Sales", popular: false },
+            ].map((plan) => (
+              <div key={plan.name} style={{ background: plan.popular ? COLORS.sageDark : COLORS.surface, borderRadius: 20, padding: 32, border: `2px solid ${plan.border}`, position: "relative", boxShadow: plan.popular ? "0 8px 40px rgba(61,92,78,0.25)" : "none" }}>
+                {plan.badge && <div style={{ position: "absolute", top: -14, left: "50%", transform: "translateX(-50%)", background: COLORS.sageAccent, color: COLORS.sageDark, fontSize: 12, fontWeight: 700, padding: "4px 14px", borderRadius: 20, whiteSpace: "nowrap" }}>{plan.badge}</div>}
+                <div style={{ fontFamily: "Lora, serif", fontSize: 22, fontWeight: 600, color: plan.popular ? "white" : COLORS.text, marginBottom: 4 }}>{plan.name}</div>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 2, marginBottom: 24 }}>
+                  <span style={{ fontFamily: "Lora, serif", fontSize: 40, fontWeight: 700, color: plan.popular ? "white" : COLORS.text }}>{plan.price}</span>
+                  <span style={{ color: plan.popular ? "rgba(255,255,255,0.7)" : COLORS.textMuted, fontSize: 14 }}>{plan.period}</span>
+                </div>
+                <ul style={{ listStyle: "none", marginBottom: 28, display: "flex", flexDirection: "column", gap: 10 }}>
+                  {plan.features.map((f) => (
+                    <li key={f} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14, color: plan.popular ? "rgba(255,255,255,0.9)" : COLORS.textMid }}>
+                      <span style={{ color: plan.popular ? COLORS.sageAccent : COLORS.sage, fontWeight: 700, fontSize: 16 }}>✓</span> {f}
+                    </li>
+                  ))}
+                </ul>
+                <button onClick={() => setMode("auth")} style={{ width: "100%", padding: "13px 0", borderRadius: 12, border: plan.popular ? "none" : `1.5px solid ${COLORS.sage}`, background: plan.popular ? COLORS.sageAccent : "transparent", color: plan.popular ? COLORS.sageDark : COLORS.sage, fontWeight: 700, fontSize: 15, cursor: "pointer", transition: "all 0.15s" }}>
+                  {plan.cta}
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -1289,14 +1564,14 @@ function HomeScreen({ setMode }) {
           }}
         >
           <HomeCard
-            onClick={() => setMode("auth-pt")}
+            onClick={() => setMode("auth")}
             icon="🩺"
             title="I'm a PT"
             desc="Build & manage patient programs"
             primary
           />
           <HomeCard
-            onClick={() => setMode("auth-patient")}
+            onClick={() => setMode("auth")}
             icon="🏃"
             title="I'm a Patient"
             desc="Check in & track my recovery"
@@ -1366,10 +1641,31 @@ function PTView({ patients, setPatients, currentUser, onLogout }) {
       />
       {screen === "list" && (
         <div className="fade-up">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 28 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
             <h2 style={{ fontFamily: "Lora, serif", fontSize: 26, fontWeight: 600 }}>Your Patients</h2>
             <Btn onClick={() => { setEditing(null); setScreen("builder"); }}>+ New Patient</Btn>
           </div>
+          {myPatients.length > 0 && (() => {
+            const totalCI = myPatients.reduce((s, p) => s + (p.checkins?.length || 0), 0);
+            const activeToday = myPatients.filter((p) => p.checkins?.some((c) => c.date === today())).length;
+            const avgPain = myPatients.flatMap((p) => p.checkins || []).reduce((s, c, _, a) => s + c.painLevel / a.length, 0);
+            return (
+              <div style={{ display: "flex", gap: 10, marginBottom: 24, flexWrap: "wrap" }}>
+                {[
+                  { label: "Patients", val: myPatients.length, icon: "👥" },
+                  { label: "Total Check-ins", val: totalCI, icon: "✅" },
+                  { label: "Active Today", val: activeToday, icon: "⚡" },
+                  { label: "Avg Pain", val: totalCI > 0 ? avgPain.toFixed(1) + "/10" : "–", icon: "📊" },
+                ].map(({ label, val, icon }) => (
+                  <div key={label} style={{ flex: 1, minWidth: 110, background: COLORS.surface, borderRadius: 12, padding: "14px 16px", border: `1px solid ${COLORS.border}`, textAlign: "center" }}>
+                    <div style={{ fontSize: 18, marginBottom: 4 }}>{icon}</div>
+                    <div style={{ fontFamily: "Lora,serif", fontSize: 22, fontWeight: 700 }}>{val}</div>
+                    <div style={{ fontSize: 11, color: COLORS.textMuted, marginTop: 2 }}>{label}</div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
           {myPatients.length === 0 ? (
             <EmptyState icon="🩺" text="No patients yet. Add your first to get started." />
           ) : (
@@ -2080,14 +2376,13 @@ function PatientDashboard({ patient, onCheckin, onCamera }) {
         1,
       )
     : null;
-  const weekNum = Math.max(
-    1,
-    Math.ceil(
-      (Date.now() - new Date(patient.createdAt + "T00:00:00").getTime()) /
-        (7 * 86400000),
-    ),
-  );
+  const weekNum = patient.createdAt
+    ? Math.max(1, Math.ceil((Date.now() - new Date(patient.createdAt + "T00:00:00").getTime()) / (7 * 86400000)))
+    : 1;
   const milestone = (patient.milestones || []).find((m) => m.week >= weekNum);
+  const streak = calcStreak(checkins);
+  const trend = calcTrend(checkins);
+  const compliance = calcCompliance(checkins, patient.weeks, patient.exercises?.[0]?.frequency);
 
   return (
     <div className="fade-up">
@@ -2112,44 +2407,27 @@ function PatientDashboard({ patient, onCheckin, onCamera }) {
       >
         {[
           { label: "Sessions", value: checkins.length, icon: "📋" },
-          {
-            label: "Avg Pain",
-            value: avgPain ? `${avgPain}/10` : "–",
-            icon: "📊",
-          },
-          {
-            label: "Last Session",
-            value: sorted[0] ? formatDate(sorted[0].date) : "–",
-            icon: "📅",
-          },
+          { label: "Avg Pain", value: avgPain ? `${avgPain}/10` : "–", icon: "📊" },
+          { label: "Streak", value: streak > 0 ? `🔥 ${streak}d` : "–", icon: null },
+          { label: "Trend", value: trend == null ? "–" : trend > 0 ? `↓ ${trend}%` : `↑ ${Math.abs(trend)}%`, icon: null, color: trend == null ? COLORS.textMuted : trend > 0 ? COLORS.sage : COLORS.pain10 },
         ].map((s) => (
           <div
             key={s.label}
             style={{
               flex: 1,
-              minWidth: 100,
+              minWidth: 80,
               background: COLORS.surface,
               borderRadius: 12,
-              padding: 16,
+              padding: "14px 10px",
               border: `1px solid ${COLORS.border}`,
               textAlign: "center",
             }}
           >
-            <div style={{ fontSize: 18, marginBottom: 6 }}>{s.icon}</div>
-            <div
-              style={{
-                fontFamily: "Lora, serif",
-                fontSize: 20,
-                fontWeight: 600,
-              }}
-            >
+            {s.icon && <div style={{ fontSize: 18, marginBottom: 6 }}>{s.icon}</div>}
+            <div style={{ fontFamily: "Lora, serif", fontSize: 18, fontWeight: 700, color: s.color || COLORS.text, lineHeight: 1.2 }}>
               {s.value}
             </div>
-            <div
-              style={{ fontSize: 11, color: COLORS.textMuted, marginTop: 2 }}
-            >
-              {s.label}
-            </div>
+            <div style={{ fontSize: 11, color: COLORS.textMuted, marginTop: 4 }}>{s.label}</div>
           </div>
         ))}
       </div>
